@@ -50,15 +50,26 @@ fn env_version() -> String {
 pub fn router<A: App>(ctx: Ctx) -> Result<Router> {
     let config = ctx.config.clone();
     let api = openapi::<A>();
+    let yaml = api
+        .to_yaml()
+        .context("the description of the API can't be YAML")?;
     let (routes, _) = A::routes().split_for_parts();
 
-    let mut routes = routes.route(
-        "/openapi.json",
-        get(move || {
-            let api = api.clone();
-            async move { Json(api) }
-        }),
-    );
+    let mut routes = routes
+        .route(
+            "/openapi.json",
+            get(move || {
+                let api = api.clone();
+                async move { Json(api) }
+            }),
+        )
+        .route(
+            "/openapi.yaml",
+            get(move || {
+                let yaml = yaml.clone();
+                async move { ([(header::CONTENT_TYPE, "application/yaml")], yaml) }
+            }),
+        );
     if !config.environment.is_production() {
         routes = routes.route("/docs", get(|| async { Html(DOCS) }));
     }

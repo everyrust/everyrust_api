@@ -100,6 +100,9 @@ async fn describes_itself(db: Db) {
         api["components"]["securitySchemes"]["token"]["scheme"],
         "bearer"
     );
+
+    let yaml = app.get("/openapi.yaml").await.assert_status(200);
+    assert_eq!(yaml.headers["content-type"], "application/yaml");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

@@ -174,7 +174,7 @@ If the cache can't be reached, the rate limits let requests through.
 | `db seed`, `db reset`, `db drop`                | Fill it, start again, or remove it              |
 | `routes`                                        | List the paths                                  |
 | `console`                                       | `Post.where(title: "Hi").count`, or `sql SELECT …` |
-| `openapi`                                       | Print the description, for clients              |
+| `openapi`, `openapi --yaml`                     | Print the description, for clients              |
 
 They are part of your app, so the server needs only its one program: `my_api db migrate`. In
 production, the console only reads unless you add `--write`.

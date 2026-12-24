@@ -68,6 +68,7 @@ fn a_new_app_works() {
     api("db migrate");
     assert!(api("routes").contains("/blog-posts/{id}"));
     assert!(api("openapi").contains("\"/teas\""));
+    assert!(api("openapi --yaml").contains("\n  /teas:\n"));
     api("db reset");
     api("db drop");
 }
