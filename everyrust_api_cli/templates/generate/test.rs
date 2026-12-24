@@ -29,6 +29,19 @@ async fn creates_shows_changes_and_deletes(db: Db) {
     app.delete(&path).await.assert_status(204);
     app.get(&path).await.assert_status(404);
 }
+
+#[sqlx::test]
+async fn is_done_only_once_for_each_key(db: Db) {
+    let app = app(db);
+{%- if not public %}
+    let app = sign_up(&app, "ann@example.com").await;
+{%- endif %}
+    let again = app.key("a random text");
+    let made = again.post("/{{ path }}", input()).await.assert_status(201);
+    let same = again.post("/{{ path }}", input()).await.assert_status(201);
+    assert_eq!(same.value(), made.value());
+    assert_eq!(app.get("/{{ path }}").await.value()["total"], 1);
+}
 {% if owned %}
 #[sqlx::test]
 async fn others_can_not_reach_it(db: Db) {

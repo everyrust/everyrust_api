@@ -4,7 +4,7 @@
 {%- else %}. Everyone with an account can read and change them.
 {%- endif %}
 
-use everyrust_api::prelude::*;
+use everyrust_api::{Answer, prelude::*};
 
 use crate::{% raw %}{{% endraw %}{% if not public %}auth::CurrentUser, {% endif %}models::{% raw %}{{% endraw %}{{ model }}, {{ model }}Input}};
 
@@ -15,6 +15,8 @@ pub fn routes() -> OpenApiRouter<Ctx> {
 }
 
 {% set user = "" if public else ("CurrentUser(user): CurrentUser," if owned else "CurrentUser(_user): CurrentUser,") -%}
+{% set user_of_key = "" if public else "CurrentUser(user): CurrentUser," -%}
+{% set key = "key.of_anyone()" if public else "key.of(user.id)" -%}
 {% set query = "user." ~ table ~ "()" if owned else model ~ "::query()" -%}
 {% set secure = "" if public else "\n    security((\"token\" = []))," -%}
 {% set denied = "" if public else "\n        (status = 401, body = Problem)," -%}
@@ -41,6 +43,7 @@ async fn list(
 /// Create a {{ words }}.
 #[utoipa::path(
     post, path = "/{{ path }}", tag = "{{ path }}",
+    params(IdempotencyKey),
     request_body = {{ model }}Input,
     responses(
         (status = 201, body = {{ model }}),{{ denied }}
@@ -49,14 +52,18 @@ async fn list(
 )]
 async fn create(
     State(ctx): State<Ctx>,
-    {{ user }}
+    {{ user_of_key }}
+    key: IdempotencyKey,
     Input(input): Input<{{ model }}Input>,
-) -> Result<(StatusCode, Json<{{ model }}>)> {
+) -> Result<(StatusCode, Json<Answer>)> {
+    let {{ name }} = once!(ctx.db, {{ key }}, async |tx| {
 {%- if owned %}
-    let {{ name }} = {{ model }}::create(&ctx.db, (input, {{ model }}::USER_ID.set(user.id))).await?;
+        let new = (input.clone(), {{ model }}::USER_ID.set(user.id));
+        {{ model }}::create(&mut *tx, new).await
 {%- else %}
-    let {{ name }} = {{ model }}::create(&ctx.db, input).await?;
+        {{ model }}::create(&mut *tx, input.clone()).await
 {%- endif %}
+    })?;
     Ok((StatusCode::CREATED, Json({{ name }})))
 }
 
@@ -80,7 +87,7 @@ async fn show(
 /// Replace a {{ words }}.
 #[utoipa::path(
     put, path = "/{{ path }}/{id}", tag = "{{ path }}",
-    params(("id" = Uuid, Path)),
+    params(("id" = Uuid, Path), IdempotencyKey),
     request_body = {{ model }}Input,
     responses(
         (status = 200, body = {{ model }}),{{ denied }}
@@ -90,18 +97,22 @@ async fn show(
 )]
 async fn update(
     State(ctx): State<Ctx>,
-    {{ user }}
+    {{ user_of_key }}
     Id(id): Id,
+    key: IdempotencyKey,
     Input(input): Input<{{ model }}Input>,
-) -> Result<Json<{{ model }}>> {
-    let {{ name }} = {{ query }}.find(&ctx.db, id).await?;
-    Ok(Json({{ name }}.update(&ctx.db, input).await?))
+) -> Result<Json<Answer>> {
+    let {{ name }} = once!(ctx.db, {{ key }}, async |tx| {
+        let {{ name }} = {{ query }}.find(&mut *tx, id).await?;
+        {{ name }}.update(&mut *tx, input.clone()).await
+    })?;
+    Ok(Json({{ name }}))
 }
 
 /// Delete a {{ words }}.
 #[utoipa::path(
     delete, path = "/{{ path }}/{id}", tag = "{{ path }}",
-    params(("id" = Uuid, Path)),
+    params(("id" = Uuid, Path), IdempotencyKey),
     responses(
         (status = 204),{{ denied }}
         (status = 404, body = Problem),
@@ -109,9 +120,12 @@ async fn update(
 )]
 async fn delete(
     State(ctx): State<Ctx>,
-    {{ user }}
+    {{ user_of_key }}
     Id(id): Id,
+    key: IdempotencyKey,
 ) -> Result<StatusCode> {
-    {{ query }}.find(&ctx.db, id).await?.delete(&ctx.db).await?;
+    once!(ctx.db, {{ key }}, async |tx| {
+        {{ query }}.find(&mut *tx, id).await?.delete(&mut *tx).await
+    })?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -6,6 +6,7 @@
 //! - [`orm`]: models, queries and relations
 //! - [`Cache`], [`RateLimit`], [`Mailer`]: ready to use from [`Ctx`]
 //! - [`Input`], [`Page`], [`Error`]: what comes in, and what goes out if it is wrong
+//! - [`once!`]: work that is done once, also if a client sends it again
 //! - [`auth`]: passwords and tokens
 //! - [`testing`]: requests to the app in tests, without a server
 
@@ -21,6 +22,7 @@ mod ctx;
 mod error;
 mod input;
 mod mail;
+mod once;
 pub mod orm;
 mod page;
 mod rate_limit;
@@ -47,6 +49,9 @@ pub use ctx::{App, Ctx, Tasks};
 pub use error::{Error, FieldError, Problem, Result};
 pub use input::{Id, Input};
 pub use mail::{Mail, Mailer};
+#[doc(hidden)]
+pub use once::Claim;
+pub use once::{Answer, IdempotencyKey, Once};
 pub use page::{Page, Paged};
 pub use rate_limit::RateLimit;
 pub use server::router;
@@ -62,8 +67,8 @@ pub mod prelude {
     pub use uuid::Uuid;
 
     pub use crate::{
-        App, Cache, Changes, Ctx, Error, Id, Input, Mail, Mailer, Model, Page, Paged, Problem,
-        RateLimit, Result,
+        App, Cache, Changes, Ctx, Error, Id, IdempotencyKey, Input, Mail, Mailer, Model, Page,
+        Paged, Problem, RateLimit, Result, once,
         orm::{Changes, Db, Model, Query, Tx},
         transaction,
     };

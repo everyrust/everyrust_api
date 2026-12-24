@@ -53,6 +53,7 @@ The folder [`examples/blog`](examples) shows everything that these commands make
 | ----------- | ------------------------------------------------------------------------------- |
 | Models      | Queries, relations and changes that the compiler checks                         |
 | Database    | Transactions that try again, migrations that can be undone, and seeds           |
+| Retries     | A request that comes twice is done once                                         |
 | Accounts    | Register, sign in and out, new password. Argon2id, and tokens that can be ended |
 | Input       | Validation, with an answer that names each wrong field                          |
 | Mails       | Text and HTML. In the log while you develop, over SMTP in production            |
@@ -120,6 +121,40 @@ transaction!(ctx.db, async |tx| {
 Transactions are `SERIALIZABLE`: the result is as if they ran one after another. If two are in
 conflict, one of them runs again, so send mails and call other services after it, not in it.
 One `create`, `update` or `delete` is a transaction already. So is each migration.
+
+### Requests that come twice
+
+If an answer gets lost, a client can't know if the server did the work. It sends the request
+again, and then a bill is there twice. Apps that work offline do this all the time. With
+`once!`, a transaction is done only once for each `Idempotency-Key` header:
+
+```rust
+async fn create(
+    State(ctx): State<Ctx>,
+    CurrentUser(user): CurrentUser,
+    key: IdempotencyKey,
+    Input(input): Input<BillInput>,
+) -> Result<(StatusCode, Json<Answer>)> {
+    let bill = once!(ctx.db, key.of(user.id), async |tx| {
+        Bill::create(&mut *tx, (input.clone(), Bill::USER_ID.set(user.id))).await
+    })?;
+    Ok((StatusCode::CREATED, Json(bill)))
+}
+```
+
+- The second request gets the first answer again. `bill.is_new()` says which one it is, for
+  example to send a mail only once.
+- If the work fails, nothing is remembered, so the client can try again with the same key.
+- Each user has their own keys. They are kept for 90 days, together with the answers.
+- A request without a key works as before.
+- It looks at the key, the method and the path, but not at the body. A client needs a new key for
+  each new request.
+
+Scaffolds do all of this for create, replace and delete.
+[`everyrust_sync`](https://github.com/everyrust/everyrust/tree/main/everyrust_sync) sends such keys
+from apps made with Everyrust. An API that you made earlier needs
+[the table](everyrust_api_cli/templates/app/migrations/create_idempotency_keys.up.sql) in a
+migration.
 
 The compiler doesn't look at the database. If a struct and its table differ, a test finds it.
 

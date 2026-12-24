@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use chrono::Utc;
+use chrono::{TimeDelta, Utc};
 use everyrust_api_names as names;
 use serde::Serialize;
 
@@ -60,8 +60,19 @@ const FILES: &[(&str, &str)] = files![
     "tests/common/mod.rs" = "tests/common/mod.rs",
 ];
 
-const UP: &str = include_str!("../templates/app/migrations/create_users.up.sql");
-const DOWN: &str = include_str!("../templates/app/migrations/create_users.down.sql");
+/// The name of each migration, how to do it, and how to undo it.
+const MIGRATIONS: &[(&str, &str, &str)] = &[
+    (
+        "create_users",
+        include_str!("../templates/app/migrations/create_users.up.sql"),
+        include_str!("../templates/app/migrations/create_users.down.sql"),
+    ),
+    (
+        "create_idempotency_keys",
+        include_str!("../templates/app/migrations/create_idempotency_keys.up.sql"),
+        include_str!("../templates/app/migrations/create_idempotency_keys.down.sql"),
+    ),
+];
 
 /// Names that an app can't have, because it uses these crates.
 const CRATES: &[&str] = &[
@@ -110,10 +121,14 @@ pub fn create(folder: &Path, framework: Option<&Path>) -> Result<()> {
     for (path, template) in FILES {
         write(&folder.join(path), &fill(template, &values)?)?;
     }
-    let version = Utc::now().format("%Y%m%d%H%M%S");
-    for (kind, text) in [("up", UP), ("down", DOWN)] {
-        let path = format!("migrations/{version}_create_users.{kind}.sql");
-        write(&folder.join(path), text)?;
+    // Each has a second of its own, and the last one is now.
+    let now = Utc::now();
+    for (age, (name, up, down)) in (0..).zip(MIGRATIONS.iter().rev()) {
+        let version = (now - TimeDelta::seconds(age)).format("%Y%m%d%H%M%S");
+        for (kind, text) in [("up", up), ("down", down)] {
+            let path = format!("migrations/{version}_{name}.{kind}.sql");
+            write(&folder.join(path), text)?;
+        }
     }
     format(FILES.iter().map(|(path, _)| folder.join(path)));
     start_git(folder);

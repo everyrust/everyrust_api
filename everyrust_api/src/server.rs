@@ -24,7 +24,7 @@ use utoipa::openapi::{
     security::{HttpAuthScheme, HttpBuilder, SecurityScheme},
 };
 
-use crate::{App, Ctx, Error, RateLimit, Result};
+use crate::{App, Ctx, Error, RateLimit, Result, once};
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
@@ -179,7 +179,7 @@ fn cors(origins: &[String]) -> Result<CorsLayer> {
             Method::PATCH,
             Method::DELETE,
         ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, once::HEADER])
         .expose_headers([REQUEST_ID, header::RETRY_AFTER])
         .max_age(Duration::from_hours(1)))
 }
