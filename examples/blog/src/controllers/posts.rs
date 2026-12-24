@@ -1,6 +1,6 @@
 //! `/posts`. Everyone has their own, and can't see those of others.
 
-use everyrust_api::prelude::*;
+use everyrust_api::{Answer, prelude::*};
 
 use crate::{
     auth::CurrentUser,
@@ -39,6 +39,7 @@ async fn list(
 /// Create a post.
 #[utoipa::path(
     post, path = "/posts", tag = "posts",
+    params(IdempotencyKey),
     request_body = PostInput,
     responses(
         (status = 201, body = Post),
@@ -50,9 +51,13 @@ async fn list(
 async fn create(
     State(ctx): State<Ctx>,
     CurrentUser(user): CurrentUser,
+    key: IdempotencyKey,
     Input(input): Input<PostInput>,
-) -> Result<(StatusCode, Json<Post>)> {
-    let post = Post::create(&ctx.db, (input, Post::USER_ID.set(user.id))).await?;
+) -> Result<(StatusCode, Json<Answer>)> {
+    let post = once!(ctx.db, key.of(user.id), async |tx| {
+        let new = (input.clone(), Post::USER_ID.set(user.id));
+        Post::create(&mut *tx, new).await
+    })?;
     Ok((StatusCode::CREATED, Json(post)))
 }
 
@@ -78,7 +83,7 @@ async fn show(
 /// Replace a post.
 #[utoipa::path(
     put, path = "/posts/{id}", tag = "posts",
-    params(("id" = Uuid, Path)),
+    params(("id" = Uuid, Path), IdempotencyKey),
     request_body = PostInput,
     responses(
         (status = 200, body = Post),
@@ -92,16 +97,20 @@ async fn update(
     State(ctx): State<Ctx>,
     CurrentUser(user): CurrentUser,
     Id(id): Id,
+    key: IdempotencyKey,
     Input(input): Input<PostInput>,
-) -> Result<Json<Post>> {
-    let post = user.posts().find(&ctx.db, id).await?;
-    Ok(Json(post.update(&ctx.db, input).await?))
+) -> Result<Json<Answer>> {
+    let post = once!(ctx.db, key.of(user.id), async |tx| {
+        let post = user.posts().find(&mut *tx, id).await?;
+        post.update(&mut *tx, input.clone()).await
+    })?;
+    Ok(Json(post))
 }
 
 /// Delete a post.
 #[utoipa::path(
     delete, path = "/posts/{id}", tag = "posts",
-    params(("id" = Uuid, Path)),
+    params(("id" = Uuid, Path), IdempotencyKey),
     responses(
         (status = 204),
         (status = 401, body = Problem),
@@ -113,11 +122,14 @@ async fn delete(
     State(ctx): State<Ctx>,
     CurrentUser(user): CurrentUser,
     Id(id): Id,
+    key: IdempotencyKey,
 ) -> Result<StatusCode> {
-    user.posts()
-        .find(&ctx.db, id)
-        .await?
-        .delete(&ctx.db)
-        .await?;
+    once!(ctx.db, key.of(user.id), async |tx| {
+        user.posts()
+            .find(&mut *tx, id)
+            .await?
+            .delete(&mut *tx)
+            .await
+    })?;
     Ok(StatusCode::NO_CONTENT)
 }

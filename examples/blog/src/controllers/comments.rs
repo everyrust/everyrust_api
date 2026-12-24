@@ -1,6 +1,6 @@
 //! `/comments`. Everyone has their own, and can't see those of others.
 
-use everyrust_api::prelude::*;
+use everyrust_api::{Answer, prelude::*};
 
 use crate::{
     auth::CurrentUser,
@@ -39,6 +39,7 @@ async fn list(
 /// Create a comment.
 #[utoipa::path(
     post, path = "/comments", tag = "comments",
+    params(IdempotencyKey),
     request_body = CommentInput,
     responses(
         (status = 201, body = Comment),
@@ -50,9 +51,13 @@ async fn list(
 async fn create(
     State(ctx): State<Ctx>,
     CurrentUser(user): CurrentUser,
+    key: IdempotencyKey,
     Input(input): Input<CommentInput>,
-) -> Result<(StatusCode, Json<Comment>)> {
-    let comment = Comment::create(&ctx.db, (input, Comment::USER_ID.set(user.id))).await?;
+) -> Result<(StatusCode, Json<Answer>)> {
+    let comment = once!(ctx.db, key.of(user.id), async |tx| {
+        let new = (input.clone(), Comment::USER_ID.set(user.id));
+        Comment::create(&mut *tx, new).await
+    })?;
     Ok((StatusCode::CREATED, Json(comment)))
 }
 
@@ -78,7 +83,7 @@ async fn show(
 /// Replace a comment.
 #[utoipa::path(
     put, path = "/comments/{id}", tag = "comments",
-    params(("id" = Uuid, Path)),
+    params(("id" = Uuid, Path), IdempotencyKey),
     request_body = CommentInput,
     responses(
         (status = 200, body = Comment),
@@ -92,16 +97,20 @@ async fn update(
     State(ctx): State<Ctx>,
     CurrentUser(user): CurrentUser,
     Id(id): Id,
+    key: IdempotencyKey,
     Input(input): Input<CommentInput>,
-) -> Result<Json<Comment>> {
-    let comment = user.comments().find(&ctx.db, id).await?;
-    Ok(Json(comment.update(&ctx.db, input).await?))
+) -> Result<Json<Answer>> {
+    let comment = once!(ctx.db, key.of(user.id), async |tx| {
+        let comment = user.comments().find(&mut *tx, id).await?;
+        comment.update(&mut *tx, input.clone()).await
+    })?;
+    Ok(Json(comment))
 }
 
 /// Delete a comment.
 #[utoipa::path(
     delete, path = "/comments/{id}", tag = "comments",
-    params(("id" = Uuid, Path)),
+    params(("id" = Uuid, Path), IdempotencyKey),
     responses(
         (status = 204),
         (status = 401, body = Problem),
@@ -113,11 +122,14 @@ async fn delete(
     State(ctx): State<Ctx>,
     CurrentUser(user): CurrentUser,
     Id(id): Id,
+    key: IdempotencyKey,
 ) -> Result<StatusCode> {
-    user.comments()
-        .find(&ctx.db, id)
-        .await?
-        .delete(&ctx.db)
-        .await?;
+    once!(ctx.db, key.of(user.id), async |tx| {
+        user.comments()
+            .find(&mut *tx, id)
+            .await?
+            .delete(&mut *tx)
+            .await
+    })?;
     Ok(StatusCode::NO_CONTENT)
 }

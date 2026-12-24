@@ -35,6 +35,7 @@ struct Model {
 
 /// Names that the code of an app uses for something else.
 const TAKEN: &[&str] = &[
+    "Answer",
     "App",
     "Box",
     "Cache",
@@ -46,6 +47,7 @@ const TAKEN: &[&str] = &[
     "Err",
     "Error",
     "Id",
+    "IdempotencyKey",
     "Input",
     "Json",
     "Mail",

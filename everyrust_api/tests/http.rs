@@ -1,7 +1,13 @@
 mod common;
 
 use common::{MIGRATOR, Post, TestApi, User};
-use everyrust_api::{Problem, prelude::*, sqlx, testing::TestApp};
+use everyrust_api::{
+    Problem,
+    axum::{extract::FromRequestParts, http::Request},
+    prelude::*,
+    sqlx,
+    testing::TestApp,
+};
 use serde_json::json;
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -115,4 +121,98 @@ async fn requests_at_once_do_not_lose_changes(db: Db) {
     let like = async || app.post(&like, ()).await.assert_status(200);
     tokio::join!(like(), like(), like(), like(), like());
     assert_eq!(app.get(&path).await.json::<Post>().likes, 5);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_same_key_does_it_once(db: Db) {
+    for name in ["ann", "bob"] {
+        User::create(&db, User::NAME.set(name)).await.unwrap();
+    }
+    let app = TestApp::new::<TestApi>(db.clone());
+    let ann = app.token("ann").key("k");
+    let hi = json!({ "title": "Hi" });
+    let first = ann.post("/posts", &hi).await.assert_status(201);
+    let again = ann.post("/posts", &hi).await.assert_status(201);
+    assert_eq!(again.body, first.body);
+    assert_eq!(Post::query().count(&db).await.unwrap(), 1);
+
+    // Another user can use the same key, and doesn't see the answer of the first.
+    let bob = app.token("bob").key("k").post("/posts", &hi).await;
+    assert_ne!(bob.assert_status(201).body, first.body);
+    // Without a key, everything is new.
+    for _ in 0..2 {
+        let post = app.token("ann").post("/posts", &hi).await;
+        post.assert_status(201);
+    }
+    assert_eq!(Post::query().count(&db).await.unwrap(), 4);
+
+    for key in ["", &"x".repeat(256)] {
+        let bad = app.token("ann").key(key).post("/posts", &hi).await;
+        bad.assert_status(400);
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_same_key_at_once_does_it_once(db: Db) {
+    User::create(&db, User::NAME.set("ann")).await.unwrap();
+    let app = TestApp::new::<TestApi>(db.clone()).token("ann").key("k");
+    let post = async || {
+        let post = app.post("/posts", json!({ "title": "Hi" })).await;
+        post.assert_status(201).body
+    };
+    let (a, b, c, d) = tokio::join!(post(), post(), post(), post());
+    assert!(a == b && b == c && c == d);
+    assert_eq!(Post::query().count(&db).await.unwrap(), 1);
+}
+
+/// The key of a request to `path`.
+async fn sent(key: &str, path: &str) -> IdempotencyKey {
+    let request = Request::post(path).header("Idempotency-Key", key);
+    let (mut parts, ()) = request.body(()).unwrap().into_parts();
+    IdempotencyKey::from_request_parts(&mut parts, &())
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn different_keys_are_not_in_conflict(db: Db) {
+    let runs = std::sync::atomic::AtomicU32::new(0);
+    let post = async |key: usize| {
+        let key = sent(&key.to_string(), "/a").await;
+        once!(db, key.of_anyone(), async |tx| {
+            runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            User::create(&mut *tx, User::NAME.set(Uuid::now_v7().to_string())).await?;
+            // The others are busy too.
+            sqlx::query("SELECT pg_sleep(0.05)")
+                .execute(&mut *tx)
+                .await?;
+            Ok(())
+        })
+        .unwrap();
+    };
+    tokio::join!(post(1), post(2), post(3), post(4), post(5), post(6));
+    // None had to run again.
+    assert_eq!(runs.into_inner(), 6);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_key_is_only_kept_if_the_work_was_done(db: Db) {
+    let refused = once!(db, sent("k", "/a").await.of_anyone(), async |tx| {
+        User::create(&mut *tx, User::NAME.set("ann")).await?;
+        Err::<(), _>(Error::Forbidden)
+    });
+    assert_eq!(refused.unwrap_err().status(), 403);
+    assert_eq!(User::query().count(&db).await.unwrap(), 0);
+
+    for is_new in [true, false] {
+        let done = once!(db, sent("k", "/a").await.of_anyone(), async |tx| {
+            User::create(&mut *tx, User::NAME.set("ann")).await?;
+            Ok("done")
+        })
+        .unwrap();
+        assert_eq!(done.is_new(), is_new);
+        assert_eq!(serde_json::to_string(&done).unwrap(), "\"done\"");
+    }
+    let other = once!(db, sent("k", "/b").await.of_anyone(), async |_tx| Ok(()));
+    assert_eq!(other.unwrap_err().status(), 422);
 }

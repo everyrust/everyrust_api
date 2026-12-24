@@ -20,7 +20,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tower::ServiceExt;
 
-use crate::{App, Cache, Config, Ctx, Environment, Mail, orm::Db, server::router};
+use crate::{App, Cache, Config, Ctx, Environment, Mail, once, orm::Db, server::router};
 
 /// An app that a test can send requests to.
 #[derive(Debug, Clone)]
@@ -28,6 +28,7 @@ pub struct TestApp {
     router: Router,
     pub ctx: Ctx,
     token: Option<String>,
+    key: Option<String>,
 }
 
 /// What the app answered.
@@ -56,6 +57,7 @@ impl TestApp {
             router: router::<A>(ctx.clone()).expect("the settings are valid"),
             ctx,
             token: None,
+            key: None,
         }
     }
 
@@ -64,6 +66,15 @@ impl TestApp {
     pub fn token(&self, token: impl Into<String>) -> Self {
         Self {
             token: Some(token.into()),
+            ..self.clone()
+        }
+    }
+
+    /// The same app, for a client that sends this `Idempotency-Key` with each request.
+    #[must_use]
+    pub fn key(&self, key: impl Into<String>) -> Self {
+        Self {
+            key: Some(key.into()),
             ..self.clone()
         }
     }
@@ -92,6 +103,9 @@ impl TestApp {
         let mut request = Request::builder().method(method).uri(path);
         if let Some(token) = &self.token {
             request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        if let Some(key) = &self.key {
+            request = request.header(once::HEADER, key);
         }
         if body.is_some() {
             request = request.header(header::CONTENT_TYPE, "application/json");

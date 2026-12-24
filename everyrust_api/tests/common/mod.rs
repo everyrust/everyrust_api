@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 use everyrust_api::{
+    Answer,
     axum::http::HeaderMap,
     prelude::*,
     sqlx::{self, migrate::Migrator},
@@ -35,7 +36,7 @@ pub struct Post {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Deserialize, Validate, ToSchema, Changes)]
+#[derive(Debug, Clone, Deserialize, Validate, ToSchema, Changes)]
 #[changes(Post)]
 pub struct PostInput {
     #[validate(length(min = 1, max = 20))]
@@ -70,18 +71,22 @@ async fn list(State(db): State<Db>, page: Page) -> Result<Json<Paged<Post>>> {
     Ok(Json(Post::query().page(&db, page).await?))
 }
 
-#[utoipa::path(post, path = "/posts", request_body = PostInput, responses((status = 201, body = Post)))]
+#[utoipa::path(post, path = "/posts", request_body = PostInput, params(IdempotencyKey), responses((status = 201, body = Post)))]
 async fn create(
     State(ctx): State<Ctx>,
     headers: HeaderMap,
+    key: IdempotencyKey,
     Input(input): Input<PostInput>,
-) -> Result<(StatusCode, Json<Post>)> {
+) -> Result<(StatusCode, Json<Answer>)> {
     let name = everyrust_api::auth::bearer(&headers).ok_or(Error::Unauthorized)?;
     let user = User::query()
         .filter(User::NAME.eq(name))
         .one(&ctx.db)
         .await?;
-    let post = Post::create(&ctx.db, (input, Post::USER_ID.set(user.id))).await?;
+    let post = once!(ctx.db, key.of(user.id), async |tx| {
+        let new = (input.clone(), Post::USER_ID.set(user.id));
+        Post::create(&mut *tx, new).await
+    })?;
     Ok((StatusCode::CREATED, Json(post)))
 }
 
