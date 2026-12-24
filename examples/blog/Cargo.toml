@@ -1,0 +1,26 @@
+[package]
+name = "blog"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[dependencies]
+everyrust_api = { path = "../../everyrust_api" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tracing = "0.1"
+utoipa = "6"
+validator = { version = "0.21", features = ["derive"] }
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# Hashing passwords is very slow without this, also in tests.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

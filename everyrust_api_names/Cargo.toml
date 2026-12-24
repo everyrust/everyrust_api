@@ -1,0 +1,15 @@
+[package]
+name = "everyrust_api_names"
+description = "Names by convention: Post, posts, post_id"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+heck = "0.5"
+
+[lints]
+workspace = true

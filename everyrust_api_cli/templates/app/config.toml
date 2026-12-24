@@ -1,0 +1,22 @@
+# Everything has a default, so this file can be empty. Secrets don't belong here, but in
+# variables: DATABASE_URL, REDIS_URL and SMTP_URL.
+
+[server]
+# port = 3000
+# timeout = 30
+# Websites that can call the API from a browser.
+cors_origins = []
+
+[development.server]
+cors_origins = ["http://localhost:8080"]
+
+[production.server]
+# How many proxies or load balancers are in front of the app. If this is wrong, the rate
+# limit counts all clients as one.
+trusted_proxies = 1
+
+[rate_limit]
+# per_minute = 300
+
+[auth]
+# session_days = 30

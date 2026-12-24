@@ -1,0 +1,27 @@
+[package]
+name = "everyrust_api_cli"
+description = "The command everyrust-api: creates APIs in Rust, and adds to them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "everyrust-api"
+path = "src/main.rs"
+
+[dependencies]
+everyrust_api_names.workspace = true
+anyhow = "1"
+chrono = "0.4"
+clap = { version = "4.6", features = ["derive"] }
+minijinja = { version = "3", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

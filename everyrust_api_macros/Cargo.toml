@@ -1,0 +1,21 @@
+[package]
+name = "everyrust_api_macros"
+description = "Derive macros of everyrust_api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+everyrust_api_names.workspace = true
+proc-macro2 = "1"
+quote = "1"
+syn = "2"
+
+[lints]
+workspace = true
