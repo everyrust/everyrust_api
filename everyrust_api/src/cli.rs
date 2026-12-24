@@ -25,7 +25,11 @@ enum Command {
     /// List the paths
     Routes,
     /// Print the description of the API as JSON, for other tools
-    Openapi,
+    Openapi {
+        /// Print YAML
+        #[arg(long)]
+        yaml: bool,
+    },
     /// Look at the data, and change it
     #[command(alias = "c")]
     Console {
@@ -81,11 +85,17 @@ async fn execute<A: App>(command: Command) -> Result<()> {
             routes::<A>();
             Ok(())
         }
-        Command::Openapi => {
-            let json = server::openapi::<A>()
-                .to_pretty_json()
-                .context("the description can't be JSON")?;
-            println!("{json}");
+        Command::Openapi { yaml } => {
+            let api = server::openapi::<A>();
+            if yaml {
+                let yaml = api.to_yaml().context("the description can't be YAML")?;
+                print!("{yaml}");
+            } else {
+                let json = api
+                    .to_pretty_json()
+                    .context("the description can't be JSON")?;
+                println!("{json}");
+            }
             Ok(())
         }
         Command::Server => {
