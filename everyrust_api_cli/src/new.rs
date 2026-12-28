@@ -72,6 +72,11 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
         include_str!("../templates/app/migrations/create_idempotency_keys.up.sql"),
         include_str!("../templates/app/migrations/create_idempotency_keys.down.sql"),
     ),
+    (
+        "create_synced_rows",
+        include_str!("../templates/app/migrations/create_synced_rows.up.sql"),
+        include_str!("../templates/app/migrations/create_synced_rows.down.sql"),
+    ),
 ];
 
 /// Names that an app can't have, because it uses these crates.

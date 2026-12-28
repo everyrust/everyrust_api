@@ -54,6 +54,7 @@ The folder [`examples/blog`](examples) shows everything that these commands make
 | Models      | Queries, relations and changes that the compiler checks                         |
 | Database    | Transactions that try again, migrations that can be undone, and seeds           |
 | Retries     | A request that comes twice is done once                                         |
+| Sync        | Rows that devices change offline, with the newest change of each field winning  |
 | Accounts    | Register, sign in and out, new password. Argon2id, and tokens that can be ended |
 | Input       | Validation, with an answer that names each wrong field                          |
 | Mails       | Text and HTML. In the log while you develop, over SMTP in production            |
@@ -157,6 +158,68 @@ from apps made with Everyrust. An API that you made earlier needs
 migration.
 
 The compiler doesn't look at the database. If a struct and its table differ, a test finds it.
+
+### Rows that devices change offline
+
+[`everyrust_sync`](https://github.com/everyrust/everyrust/tree/main/everyrust_sync) keeps tables on
+each device of a user, and sends each change when there is a connection. `changes` is the server
+for them: `POST /changes` takes a change, and `GET /changes?since=…` gives what the other devices
+changed, in pages.
+
+```rust
+use everyrust_api::changes::{Change, Changes, Feed, Kind, Since};
+
+const CHANGES: Changes = Changes::new(&[Kind::new("product"), Kind::new("bill")]);
+
+async fn list(
+    State(ctx): State<Ctx>,
+    CurrentUser(user): CurrentUser,
+    since: Since,
+) -> Result<Json<Feed>> {
+    Ok(Json(CHANGES.since(&ctx.db, user.id, &since).await?))
+}
+
+async fn change(
+    State(ctx): State<Ctx>,
+    CurrentUser(user): CurrentUser,
+    key: IdempotencyKey,
+    Json(change): Json<Change>,
+) -> Result<Json<Answer>> {
+    let row = once!(ctx.db, key.of(user.id), async |tx| {
+        CHANGES.apply(&mut *tx, user.id, &change).await
+    })?;
+    Ok(Json(row))
+}
+```
+
+If two devices changed the same row, the newest change of each field wins. If Ann changed the
+name and Bob the stock, both stay. If both changed the name, the one that was made later wins,
+even if it comes first.
+
+- **"Newest" is the time on the device** when the user made the change: `at`, in milliseconds.
+  The server keeps the time of each field. If two changes have the same time, the one that came
+  last wins.
+- **A time after the clock of the server counts as its time**, so that a phone with its clock a
+  day ahead doesn't win each conflict for a day.
+- **A removed row stays removed.** A change to it does nothing, also one that was made after the
+  removal. A removal has no time of its own, because nothing comes after it.
+- **An app can merge in its own way** for a kind of rows, with `Kind::merge`. The function gets a
+  `Merge` with the fields that were `stored`, the fields that were `sent`, and the `newest`: the
+  result of "newest wins". It gives the fields of the row, such as with the larger of two numbers.
+  A field that it leaves out keeps its newest value. The merge runs only on the server, and the
+  devices take its result.
+- **The server can change rows too**, with `CHANGES.record` in a transaction, for example for the
+  number of a bill. It has the time of the server, and the merge of the kind runs too. The devices
+  get it with their next sync.
+- **Each row comes whole**, with all of its fields, also those that didn't change. So a table on a
+  device can need each one.
+
+Newest wins keeps the value, and not the step. If two devices both do `stock - 1` without a
+connection, one step is lost. For a number that several devices count, keep each step as its own
+row and add them up. Rows that are only added never conflict.
+
+The rows of each user are only theirs. New apps have the tables; an API that you made earlier needs
+[them](everyrust_api_cli/templates/app/migrations/create_synced_rows.up.sql) in a migration.
 
 ## Generators
 
