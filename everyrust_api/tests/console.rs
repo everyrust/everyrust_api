@@ -9,7 +9,8 @@ async fn looks_and_changes(db: Db) {
     let console = Console::new(db, true);
     let run = async |line: &str| console.execute(line).await.unwrap();
 
-    assert_eq!(run("tables").await, "IdempotencyKey\nPost\nUser");
+    let tables = "IdempotencyKey\nPost\nSyncedRow\nSyncedVersion\nUser";
+    assert_eq!(run("tables").await, tables);
     assert!(run("Post").await.contains("likes: int4"));
     assert_eq!(run("User.all").await, "nothing");
 

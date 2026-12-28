@@ -7,6 +7,7 @@
 //! - [`Cache`], [`RateLimit`], [`Mailer`]: ready to use from [`Ctx`]
 //! - [`Input`], [`Page`], [`Error`]: what comes in, and what goes out if it is wrong
 //! - [`once!`]: work that is done once, also if a client sends it again
+//! - [`changes`]: rows that devices change without a connection, and get from the others
 //! - [`auth`]: passwords and tokens
 //! - [`testing`]: requests to the app in tests, without a server
 
@@ -15,6 +16,7 @@ extern crate self as everyrust_api;
 
 pub mod auth;
 mod cache;
+pub mod changes;
 mod cli;
 mod config;
 mod console;

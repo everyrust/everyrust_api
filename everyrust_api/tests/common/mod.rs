@@ -4,10 +4,12 @@
 use everyrust_api::{
     Answer,
     axum::http::HeaderMap,
+    changes::{Change, Changes, Feed, Kind, Merge, Since},
     prelude::*,
     sqlx::{self, migrate::Migrator},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use utoipa::ToSchema;
 use validator::Validate;
 
@@ -54,6 +56,7 @@ impl App for TestApi {
             .routes(routes!(list, create))
             .routes(routes!(show))
             .routes(routes!(like))
+            .routes(routes!(changes, change))
             .routes(routes!(broken))
             .routes(routes!(panics))
             .merge(
@@ -120,3 +123,45 @@ async fn panics() {
 
 #[utoipa::path(get, path = "/strict", responses((status = 200)))]
 async fn strict() {}
+
+pub const CHANGES: Changes = Changes::new(&[
+    Kind::new("product"),
+    Kind::new("bill"),
+    Kind::new("game").merge(highest),
+]);
+
+/// The highest score stays. The other fields are the newest.
+fn highest(merge: Merge) -> Map<String, Value> {
+    let mut fields = merge.newest;
+    let score = |fields: &Map<String, Value>| fields.get("score").and_then(Value::as_i64);
+    if let Some(best) = score(merge.stored).max(score(merge.sent)) {
+        fields.insert("score".to_owned(), best.into());
+    }
+    fields
+}
+
+/// The user whose name is the token.
+async fn user(db: &Db, headers: &HeaderMap) -> Result<User> {
+    let name = everyrust_api::auth::bearer(headers).ok_or(Error::Unauthorized)?;
+    User::query().filter(User::NAME.eq(name)).one(db).await
+}
+
+#[utoipa::path(get, path = "/changes", params(Since), responses((status = 200, body = Feed)))]
+async fn changes(State(ctx): State<Ctx>, headers: HeaderMap, since: Since) -> Result<Json<Feed>> {
+    let user = user(&ctx.db, &headers).await?;
+    Ok(Json(CHANGES.since(&ctx.db, user.id, &since).await?))
+}
+
+#[utoipa::path(post, path = "/changes", request_body = Change, params(IdempotencyKey), responses((status = 200)))]
+async fn change(
+    State(ctx): State<Ctx>,
+    headers: HeaderMap,
+    key: IdempotencyKey,
+    Json(change): Json<Change>,
+) -> Result<Json<Answer>> {
+    let user = user(&ctx.db, &headers).await?;
+    let row = once!(ctx.db, key.of(user.id), async |tx| {
+        CHANGES.apply(&mut *tx, user.id, &change).await
+    })?;
+    Ok(Json(row))
+}
