@@ -128,7 +128,15 @@ pub const CHANGES: Changes = Changes::new(&[
     Kind::new("product"),
     Kind::new("bill"),
     Kind::new("game").merge(highest),
+    Kind::new("tally").merge(only_count),
 ]);
+
+/// Gives only `count`. The other fields stay as they are.
+fn only_count(merge: Merge) -> Map<String, Value> {
+    let mut newest = merge.newest;
+    let count = newest.remove("count").unwrap_or_default();
+    Map::from_iter([("count".to_owned(), count)])
+}
 
 /// The highest score stays. The other fields are the newest.
 fn highest(merge: Merge) -> Map<String, Value> {

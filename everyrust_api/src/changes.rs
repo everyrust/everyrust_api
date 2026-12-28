@@ -11,8 +11,17 @@
 //!   change is as new or newer. If both have the same time, the one that came last wins.
 //! - A time after the clock of the server counts as the time of the server. A phone with its
 //!   clock a day ahead doesn't win each conflict for a day.
-//! - A removed row stays removed, and later changes to it do nothing.
-//! - An app can merge in its own way for a kind of rows, with [`Kind::merge`].
+//! - A removed row stays removed. Changes to it do nothing, also one that a device made after the
+//!   removal. A removal has no time of its own, because nothing comes after it.
+//! - An app can merge in its own way for a kind of rows, with [`Kind::merge`]. The merge runs only
+//!   here, also for [`Changes::record`]. The devices take the row that it gives.
+//!
+//! Each row in a [`Feed`] has all of its fields, also those that didn't change, so a device can
+//! always take it.
+//!
+//! Newest wins keeps the value, and not the step. If two devices both do `stock - 1` without a
+//! connection, one step is lost. For a number that several devices count, an app keeps each step
+//! as its own row and adds them up. Rows that are only added never conflict.
 //!
 //! ```no_run
 //! use everyrust_api::changes::{Change, Changes, Feed, Kind, Since};
@@ -89,7 +98,8 @@ impl Kind {
     }
 
     /// Merges the changes of devices to rows of this kind with `merge`, instead of only taking the
-    /// newest change of each field. It gives the fields of the row after the change.
+    /// newest change of each field. It gives the fields of the row after the change. A field that
+    /// it leaves out keeps the value of `newest`, so the row stays whole.
     ///
     /// ```
     /// use everyrust_api::changes::{Kind, Merge};
@@ -268,25 +278,40 @@ impl Changes {
             save(tx, owner, row, &times, version).await
         }
     }
-}
 
-/// Changes these fields of a row, or makes it, in a handler of the app itself. The devices of
-/// the user get it with the next [`Changes::since`]. `fields` is a JSON object.
-///
-/// It has the time of the server, so it wins over the changes that devices made before. The merge
-/// of the [`Kind`] is not asked.
-///
-/// ```no_run
-/// # use everyrust_api::{changes, prelude::*};
-/// # async fn example(tx: &mut Tx, user_id: Uuid) -> Result<()> {
-/// changes::record(tx, user_id, "bill", "b1", serde_json::json!({ "receipt": 1001 })).await?;
-/// # Ok(())
-/// # }
-/// ```
-pub async fn record(tx: &mut Tx, owner: Uuid, kind: &str, id: &str, fields: Value) -> Result<Row> {
-    let (mut row, mut times, version) = load(tx, owner, kind, id).await?;
-    take(&mut row, &mut times, &object(fields), now(), None);
-    save(tx, owner, row, &times, version).await
+    /// Changes these fields of a row, or makes it, in a handler of the app itself. The devices of
+    /// the user get it with the next [`Changes::since`]. `fields` is a JSON object.
+    ///
+    /// It has the time of the server, so it wins over the changes that devices made before. The
+    /// merge of the [`Kind`] runs too, as for a change of a device.
+    ///
+    /// ```no_run
+    /// # use everyrust_api::{changes::{Changes, Kind}, prelude::*};
+    /// # const CHANGES: Changes = Changes::new(&[Kind::new("bill")]);
+    /// # async fn example(tx: &mut Tx, user_id: Uuid) -> Result<()> {
+    /// CHANGES.record(tx, user_id, "bill", "b1", serde_json::json!({ "receipt": 1001 })).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// A `kind` that is not one of these is a mistake of the app, and an internal error.
+    pub async fn record(
+        &self,
+        tx: &mut Tx,
+        owner: Uuid,
+        kind: &str,
+        id: &str,
+        fields: Value,
+    ) -> Result<Row> {
+        let Some(found) = self.kinds.iter().find(|found| found.name == kind) else {
+            return Err(anyhow::anyhow!("{kind} is not a kind of rows of this API").into());
+        };
+        let (mut row, mut times, version) = load(tx, owner, kind, id).await?;
+        take(&mut row, &mut times, &object(fields), now(), found.merge);
+        save(tx, owner, row, &times, version).await
+    }
 }
 
 /// Removes a row. Its id stays taken, and later changes to it do nothing.
@@ -316,12 +341,18 @@ fn take(
         }
     }
     let fields = match merge {
-        Some(merge) => merge(Merge {
-            id: &row.id,
-            stored: &row.fields,
-            sent,
-            newest,
-        }),
+        Some(merge) => {
+            // A field that the merge leaves out keeps its newest value. The row stays whole, so
+            // that a device can always take it.
+            let mut fields = newest.clone();
+            fields.extend(merge(Merge {
+                id: &row.id,
+                stored: &row.fields,
+                sent,
+                newest,
+            }));
+            fields
+        }
         None => newest,
     };
     for name in sent.keys() {

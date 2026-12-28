@@ -1,8 +1,8 @@
 mod common;
 
-use common::{MIGRATOR, TestApi, User};
+use common::{CHANGES, MIGRATOR, TestApi, User};
 use everyrust_api::{
-    changes::{self, Feed, Row},
+    changes::{Feed, Row},
     prelude::*,
     sqlx,
     testing::TestApp,
@@ -117,7 +117,8 @@ async fn what_the_server_changes_comes_too(db: Db) {
     let (ann, _) = users(&db).await;
     let mut tx = db.begin().await.unwrap();
     let fields = json!({ "product": "rice", "receipt": 1001 });
-    changes::record(&mut tx, ann, "bill", "b1", fields)
+    CHANGES
+        .record(&mut tx, ann, "bill", "b1", fields)
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -133,7 +134,8 @@ async fn many_changes_come_in_pages(db: Db) {
     let mut tx = db.begin().await.unwrap();
     for id in 0..501 {
         let id = format!("p{id:03}");
-        changes::record(&mut tx, ann, "product", &id, json!({}))
+        CHANGES
+            .record(&mut tx, ann, "product", &id, json!({}))
             .await
             .unwrap();
     }
@@ -152,13 +154,15 @@ async fn a_change_waits_for_the_one_before_it(db: Db) {
     let (ann, _) = users(&db).await;
     let app = TestApp::new::<TestApi>(db.clone());
     let mut slow = db.begin().await.unwrap();
-    changes::record(&mut slow, ann, "product", "slow", json!({}))
+    CHANGES
+        .record(&mut slow, ann, "product", "slow", json!({}))
         .await
         .unwrap();
 
     let fast = tokio::spawn(async move {
         let mut fast = db.begin().await.unwrap();
-        changes::record(&mut fast, ann, "product", "fast", json!({}))
+        CHANGES
+            .record(&mut fast, ann, "product", "fast", json!({}))
             .await
             .unwrap();
         fast.commit().await.unwrap();
@@ -280,7 +284,8 @@ async fn what_the_server_records_wins_over_what_devices_did_before(db: Db) {
     let app = TestApp::new::<TestApi>(db.clone());
     let before = now();
     let mut tx = db.begin().await.unwrap();
-    changes::record(&mut tx, ann, "bill", "b1", json!({ "receipt": 1001 }))
+    CHANGES
+        .record(&mut tx, ann, "bill", "b1", json!({ "receipt": 1001 }))
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -295,7 +300,8 @@ async fn each_page_goes_on_where_the_last_one_ended(db: Db) {
     let mut tx = db.begin().await.unwrap();
     for id in 0..1200 {
         let id = format!("p{id:04}");
-        changes::record(&mut tx, ann, "product", &id, json!({ "n": 1 }))
+        CHANGES
+            .record(&mut tx, ann, "product", &id, json!({ "n": 1 }))
             .await
             .unwrap();
     }
@@ -343,4 +349,64 @@ async fn changes_at_the_same_time_are_all_there(db: Db) {
     }
     let feed = feed(&app.token("ann"), None).await;
     assert_eq!(feed.changes.len(), 20);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_merge_runs_for_what_the_server_records_too(db: Db) {
+    let (ann, _) = users(&db).await;
+    let app = TestApp::new::<TestApi>(db.clone());
+    let game = json!({ "kind": "game", "id": "g1", "fields": { "score": 10, "level": 1 } });
+    send(&app, game).await;
+    let mut tx = db.begin().await.unwrap();
+    let row = CHANGES
+        .record(
+            &mut tx,
+            ann,
+            "game",
+            "g1",
+            json!({ "score": 3, "level": 2 }),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(fields(&row), json!({ "score": 10, "level": 2 }));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_server_records_only_kinds_that_it_has(db: Db) {
+    let (ann, _) = users(&db).await;
+    let mut tx = db.begin().await.unwrap();
+    let recorded = CHANGES.record(&mut tx, ann, "toy", "t1", json!({})).await;
+    assert!(matches!(recorded, Err(Error::Internal(_))), "{recorded:?}");
+}
+
+/// A device that gets a row can always take it: a table there can need each field.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_row_comes_whole_also_if_one_field_changed(db: Db) {
+    users(&db).await;
+    let app = TestApp::new::<TestApi>(db);
+    let rice = |fields: Value| json!({ "kind": "product", "id": "rice", "fields": fields });
+    send(&app, rice(json!({ "name": "Rice", "stock": 5 }))).await;
+    let before = feed(&app.token("ann"), None).await;
+    send(&app, rice(json!({ "stock": 4 }))).await;
+    let after = feed(&app.token("ann"), Some(&before.cursor)).await;
+    assert_eq!(
+        fields(&after.changes[0]),
+        json!({ "name": "Rice", "stock": 4 })
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_field_that_the_merge_leaves_out_stays(db: Db) {
+    users(&db).await;
+    let app = TestApp::new::<TestApi>(db);
+    let tally = |fields: Value| json!({ "kind": "tally", "id": "t1", "fields": fields });
+    send(&app, tally(json!({ "name": "Visits", "count": 1 }))).await;
+    let row = send(&app, tally(json!({ "count": 2 }))).await;
+    assert_eq!(fields(&row), json!({ "name": "Visits", "count": 2 }));
+    let feed = feed(&app.token("ann"), None).await;
+    assert_eq!(
+        fields(&feed.changes[0]),
+        json!({ "name": "Visits", "count": 2 })
+    );
 }

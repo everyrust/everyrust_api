@@ -201,12 +201,22 @@ even if it comes first.
   last wins.
 - **A time after the clock of the server counts as its time**, so that a phone with its clock a
   day ahead doesn't win each conflict for a day.
-- **A removed row stays removed.** A change to it that comes later does nothing.
+- **A removed row stays removed.** A change to it does nothing, also one that was made after the
+  removal. A removal has no time of its own, because nothing comes after it.
 - **An app can merge in its own way** for a kind of rows, with `Kind::merge`. The function gets a
   `Merge` with the fields that were `stored`, the fields that were `sent`, and the `newest`: the
   result of "newest wins". It gives the fields of the row, such as with the larger of two numbers.
-- **The server can change rows too**, with `changes::record` in a transaction, for example for the
-  number of a bill. The devices get it with their next sync.
+  A field that it leaves out keeps its newest value. The merge runs only on the server, and the
+  devices take its result.
+- **The server can change rows too**, with `CHANGES.record` in a transaction, for example for the
+  number of a bill. It has the time of the server, and the merge of the kind runs too. The devices
+  get it with their next sync.
+- **Each row comes whole**, with all of its fields, also those that didn't change. So a table on a
+  device can need each one.
+
+Newest wins keeps the value, and not the step. If two devices both do `stock - 1` without a
+connection, one step is lost. For a number that several devices count, keep each step as its own
+row and add them up. Rows that are only added never conflict.
 
 The rows of each user are only theirs. New apps have the tables; an API that you made earlier needs
 [them](everyrust_api_cli/templates/app/migrations/create_synced_rows.up.sql) in a migration.
